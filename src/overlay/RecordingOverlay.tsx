@@ -31,6 +31,10 @@ const isNoticeState = (state: OverlayState) =>
 // every overlay form). Mic levels arrive as 16 FFT buckets; we take the first N.
 const WAVE_BARS = 9;
 
+// "Transcript Ghost": the pill keeps one fixed shape for the whole session and
+// the live transcript floats in its own bubble beside it. Nothing morphs, so the
+// bar you speak into never moves under the cursor while text arrives.
+
 // Only call out a model load in the Live preview once it has run this long.
 // Warm loads finish in well under this (~0.2s on Apple Silicon, ~1.5s on a
 // Windows CPU backend), so the common case never flashes a loading notice while
@@ -220,9 +224,11 @@ const RecordingOverlay: React.FC = () => {
     setupEventListeners();
   }, []);
 
-  // Elapsed capture timer starts only once microphone samples are flowing.
+  // Elapsed capture timer starts only once microphone samples are flowing, and
+  // runs for both overlay forms — the pill shows the time either way.
   useEffect(() => {
-    if (state !== "streaming" || !isVisible || !captureReady) return;
+    const timed = state === "recording" || state === "streaming";
+    if (!timed || !isVisible || !captureReady) return;
     const id = setInterval(() => setElapsed((e) => e + 1), 1000);
     return () => clearInterval(id);
   }, [state, isVisible, captureReady]);
@@ -280,6 +286,7 @@ const RecordingOverlay: React.FC = () => {
     : t("overlay.transcribing");
 
   // ---- Shared building blocks (one visual language for every overlay form) ----
+  // Every bar reads its own level, so the waveform keeps its shape as it moves.
   const waveform = (
     <div className={`swave ${captureReady ? "ready" : "arming"}`}>
       {levels.map((v, i) => (
@@ -310,35 +317,36 @@ const RecordingOverlay: React.FC = () => {
     </button>
   );
 
-  // dot (left) | waveform (center) | timer + cancel (right) — same structure for
-  // pill & panel, so the Live morph is a pure width change.
+  // Listening row: waveform | hairline + timer | cancel. The hairline replaces
+  // the old status dot — the arming animation on the bars already says whether
+  // the microphone is live, so the dot was a second, redundant tell.
   const listeningRow = (showTimer: boolean, showCancel: boolean) => (
-    <div className="sbase">
-      <div className="sbase-l">
-        <span className={`sdot ${captureReady ? "ready" : "arming"}`} />
-      </div>
+    <div className="srow">
       {waveform}
-      <div className="sbase-r">
-        {showTimer && <span className="stimer">{fmtTime(elapsed)}</span>}
-        {showCancel && cancelBtn}
+      <div className="smeta">
+        {showTimer && (
+          <>
+            <span className="ssep" aria-hidden="true" />
+            <span className="stimer">{fmtTime(elapsed)}</span>
+          </>
+        )}
       </div>
+      {showCancel ? cancelBtn : <span />}
     </div>
   );
 
-  // spinner (left) | label (center) | cancel (right) — same 3-zone grid as the
-  // listening row, so the label is centered.
+  // Working row: spinner | label | cancel. Same grid as the listening row, so the
+  // pill's contents never jump between states.
   const workingRow = (label: string, showCancel: boolean) => (
-    <div className="sbase">
-      <div className="sbase-l">
-        <span className="sspinner" />
-      </div>
+    <div className="srow">
+      <span className="sspinner" />
       <span className="swork-label">{label}</span>
-      <div className="sbase-r">{showCancel && cancelBtn}</div>
+      {showCancel ? cancelBtn : <span />}
     </div>
   );
 
   const noticeRow = (
-    <div className="sbase snotice">
+    <div className="srow snotice">
       <NoticeBadgeIcon className="nglyph" />
       <span className="nlabel">{noticeTitle}</span>
     </div>
@@ -353,24 +361,25 @@ const RecordingOverlay: React.FC = () => {
     ? () => commands.dismissOverlayNotice()
     : undefined;
 
-  // ---- Live overlay: a pill that sculpts open into a panel ----
+  // ---- Live overlay: a fixed pill with the transcript floating beside it ----
   const liveNotice = state === "live_notice" ? shownNotice : null;
   if (state === "streaming" || liveNotice) {
     const hasText =
       streamText.committed.length > 0 || streamText.tentative.length > 0;
     const working = !liveNotice && phase === "working";
-    // A notice keeps the transcript; with none, the panel explains the notice.
+    // A notice keeps the transcript; with none, the bubble explains the notice.
     const noticeText =
       liveNotice && !hasText
         ? (noticeDisplay(liveNotice.code).explanation?.(t) ?? liveNotice.detail)
         : null;
-    // While listening, a slow model load opens the panel with a notice where the
-    // text would be, so speech that isn't transcribing yet doesn't look ignored.
+    // While listening, a slow model load opens the bubble with a notice where
+    // the text would be, so speech that isn't transcribing yet doesn't look
+    // ignored.
     const loadingNotice = !liveNotice && modelLoadSlow && !working && !hasText;
-    // Keep the panel open whenever there's text — even while finalizing — so the
-    // transcript stays put under a working spinner instead of collapsing and
-    // squishing the text mid-stream. Only fall back to the small working pill
-    // when there was no text to preserve.
+    // Keep the bubble open whenever there's text — even while finalizing — so
+    // the transcript stays put under a working spinner instead of collapsing and
+    // squishing the text mid-stream. Only fall back to the bare pill when there
+    // was no text to preserve.
     const open = liveNotice
       ? hasText || !!noticeText
       : hasText || loadingNotice || (loadNoticeShown && !working);
@@ -381,16 +390,15 @@ const RecordingOverlay: React.FC = () => {
         {noticeProbe}
         <div
           key={session}
-          className={`scard ${open ? "open" : ""} ${collapsed ? "working" : ""} ${
+          className={`sstack ${open ? "open" : ""} ${
             isVisible ? "" : "leaving"
-          } ${noticeClass}`}
-          style={liveNotice && !open ? { width: noticeWidth } : undefined}
-          onClick={dismissNotice}
+          }`}
         >
-          <div className="stext">
-            <div className="stext-clip">
+          {/* Older lines fade off the top of the bubble; the pill never moves. */}
+          <div className={`sghost ${noticeClass}`} onClick={dismissNotice}>
+            <div className="sghost-clip">
               <div
-                className={`stext-cap ${overflowing ? "overflowing" : ""}`}
+                className={`sghost-cap ${overflowing ? "overflowing" : ""}`}
                 ref={capRef}
                 onScroll={handleStreamScroll}
               >
@@ -414,24 +422,31 @@ const RecordingOverlay: React.FC = () => {
               </div>
             </div>
           </div>
-          {liveNotice
-            ? noticeRow
-            : working
-              ? workingRow(
-                  workKind === "polishing"
-                    ? t("overlay.processing")
-                    : transcribingLabel,
-                  true,
-                )
-              : listeningRow(open, true)}
+          <div
+            className={`spill ${collapsed ? "working" : ""} ${noticeClass}`}
+            style={liveNotice && !open ? { width: noticeWidth } : undefined}
+            onClick={dismissNotice}
+          >
+            {liveNotice
+              ? noticeRow
+              : working
+                ? workingRow(
+                    workKind === "polishing"
+                      ? t("overlay.processing")
+                      : transcribingLabel,
+                    true,
+                  )
+                : listeningRow(true, true)}
+          </div>
         </div>
       </div>
     );
   }
 
-  // ---- Minimal overlay: exactly one row at a time — waveform (recording), or a
-  // spinner + label (transcribing / processing). Never both. The pill animates its
-  // width between them; the cancel button is in both rows so it stays put.
+  // ---- Minimal overlay: the same pill, alone — waveform + timer while
+  // recording, spinner + label while transcribing / processing. The pill
+  // animates its width between them; the cancel button is in both rows so it
+  // stays put.
   const working = state === "transcribing" || state === "processing";
   const workLabel =
     state === "processing" ? t("overlay.processing") : transcribingLabel;
@@ -443,7 +458,7 @@ const RecordingOverlay: React.FC = () => {
     >
       {noticeProbe}
       <div
-        className={`scard compact ${working && isVisible ? "cworking" : ""} ${noticeClass}`}
+        className={`spill compact ${working && isVisible ? "cworking" : ""} ${noticeClass}`}
         style={shownNotice ? { width: noticeWidth } : undefined}
         onClick={dismissNotice}
       >
@@ -451,7 +466,7 @@ const RecordingOverlay: React.FC = () => {
           ? noticeRow
           : working
             ? workingRow(workLabel, true)
-            : listeningRow(false, true)}
+            : listeningRow(true, true)}
       </div>
     </div>
   );

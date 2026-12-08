@@ -28,6 +28,17 @@ const MIN_CHUNK_SAMPLES: usize = 5 * RATE;
 /// then no cut it allows can leave a short rest, so live cuts match the plan
 /// for the whole clip.
 const LOOKAHEAD_SAMPLES: usize = MIN_CHUNK_SAMPLES;
+/// Live, the first chunk is cut much earlier than the rest: the overlay has to
+/// show something while the user is still talking, and waiting 40 s for the
+/// first preview means most dictations never show one at all. The opening
+/// decode is also the cheapest, so a short one costs little accuracy.
+const LIVE_FIRST_SAMPLES: usize = 8 * RATE;
+/// Live, the chunk in progress is cut at this size instead of 40 s once the
+/// first preview is on screen: a shorter unit keeps the text moving.
+const LIVE_CHUNK_SAMPLES: usize = 16 * RATE;
+/// Live, a pause this long (in samples) ends the current chunk immediately,
+/// so speech that stops gives a preview straight away.
+const LIVE_PAUSE_SAMPLES: usize = 700 * RATE / 1000;
 
 // Silero's `get_speech_timestamps` defaults, as `VadSession::run` applies them.
 const THRESHOLD: f32 = 0.5;
@@ -118,46 +129,52 @@ fn cut_candidates(segments: &[Range<usize>], samples: usize) -> Vec<CutCandidate
 }
 
 /// Greedy, left to right from `from`: each cut is the best-scoring pause
-/// 5-40 s after the previous one, preferring long pauses near 30 s and ones
-/// that leave at least 5 s after them. With no pause, it is a hard cut at 40 s,
-/// or halfway when that would leave under 5 s. Audio of 40 s or less is never
-/// cut. `candidates` must be in order.
-fn plan_cuts(candidates: &[CutCandidate], samples: usize, from: usize) -> Vec<usize> {
+/// `min_chunk..max_chunk` samples after the previous one, preferring long
+/// pauses near `target` and ones that leave at least `min_chunk` after them.
+/// With no pause, it is a hard cut at `max_chunk`, or halfway when that would
+/// leave under `min_chunk`. `candidates` must be in order.
+fn plan_cuts(
+    candidates: &[CutCandidate],
+    samples: usize,
+    from: usize,
+    min_chunk: usize,
+    max_chunk: usize,
+    target: f64,
+) -> Vec<usize> {
     let mut cuts = Vec::new();
     let mut start = from;
     // Each window starts after the last, so earlier candidates never return.
     let mut first = 0;
-    while samples - start > MAX_CHUNK_SAMPLES {
-        while first < candidates.len() && candidates[first].cut < start + MIN_CHUNK_SAMPLES {
+    while samples - start > max_chunk {
+        while first < candidates.len() && candidates[first].cut < start + min_chunk {
             first += 1;
         }
-        // A pause that leaves under 5 s is only used when no other pause will do.
+        // A pause that leaves under `min_chunk` is only used when no other
+        // pause will do.
         let mut best: Option<(usize, f64)> = None;
         let mut fallback: Option<(usize, f64)> = None;
         for candidate in candidates[first..]
             .iter()
-            .take_while(|candidate| candidate.cut <= start + MAX_CHUNK_SAMPLES)
+            .take_while(|candidate| candidate.cut <= start + max_chunk)
         {
             let position = (candidate.cut - start) as f64 / RATE as f64;
-            let off_target = if position > TARGET_SECONDS {
-                0.1 * (position - TARGET_SECONDS)
+            let off_target = if position > target {
+                0.1 * (position - target)
             } else {
-                0.05 * (TARGET_SECONDS - position)
+                0.05 * (target - position)
             };
             let score = candidate.gap_seconds.min(1.0) - off_target;
-            if samples - candidate.cut >= MIN_CHUNK_SAMPLES
-                && best.is_none_or(|(_, best)| score > best)
-            {
+            if samples - candidate.cut >= min_chunk && best.is_none_or(|(_, best)| score > best) {
                 best = Some((candidate.cut, score));
             }
             if fallback.is_none_or(|(_, fallback)| score > fallback) {
                 fallback = Some((candidate.cut, score));
             }
         }
-        let hard_cut = if samples - start < MAX_CHUNK_SAMPLES + MIN_CHUNK_SAMPLES {
+        let hard_cut = if samples - start < max_chunk + min_chunk {
             start + (samples - start) / 2
         } else {
-            start + MAX_CHUNK_SAMPLES
+            start + max_chunk
         };
         start = best.or(fallback).map_or(hard_cut, |(cut, _)| cut);
         cuts.push(start);
@@ -193,6 +210,12 @@ pub struct Chunker {
     probs: Vec<f32>,
     start: usize,
     len: usize,
+    /// Live decoding: cut early and often so the overlay gets text while the
+    /// user is still talking. A batch clip keeps the accuracy-first plan.
+    live: bool,
+    /// Live, the first live chunk is on screen already, so the opening short
+    /// window is not used again.
+    previewed: bool,
 }
 
 impl Chunker {
@@ -208,7 +231,31 @@ impl Chunker {
             probs: Vec::new(),
             start: 0,
             len: 0,
+            live: false,
+            previewed: false,
         }
+    }
+
+    /// Cuts for a live recording: a short first chunk so the overlay shows text
+    /// during a normal dictation, then shorter units than a batch clip.
+    pub fn live(mut self) -> Self {
+        self.live = true;
+        self
+    }
+
+    /// The window the next cut is allowed to end in, live or batch.
+    fn window(&self) -> (usize, usize, f64) {
+        if !self.live {
+            return (MIN_CHUNK_SAMPLES, MAX_CHUNK_SAMPLES, TARGET_SECONDS);
+        }
+        if self.previewed {
+            return (
+                MIN_CHUNK_SAMPLES,
+                LIVE_CHUNK_SAMPLES,
+                LIVE_CHUNK_SAMPLES as f64 / RATE as f64,
+            );
+        }
+        (MIN_CHUNK_SAMPLES / 2, LIVE_FIRST_SAMPLES, 0.0)
     }
 
     /// Samples pushed so far, chunked or not. A caller checks this against
@@ -227,7 +274,27 @@ impl Chunker {
         } else {
             self.pending.extend_from_slice(&pcm);
         }
-        if self.uncut || self.len - self.start <= MAX_CHUNK_SAMPLES + LOOKAHEAD_SAMPLES {
+        if self.uncut {
+            return Vec::new();
+        }
+        let (min_chunk, max_chunk, _) = self.window();
+        // Batch waits for the lookahead so cuts match a whole clip. Live takes
+        // the cut as soon as its window is full: the text is more useful than
+        // the exactness.
+        let gate = if self.live {
+            max_chunk
+        } else {
+            max_chunk + LOOKAHEAD_SAMPLES
+        };
+        if self.len - self.start <= gate {
+            // Live, speech that stopped gives a preview without waiting for a
+            // full window: a dictation is usually a phrase, not a paragraph.
+            if !self.live || !self.previewed {
+                return Vec::new();
+            }
+            if self.len - self.start > MIN_CHUNK_SAMPLES {
+                return self.cut_at_pause(max_chunk);
+            }
             return Vec::new();
         }
         // Plan over whole frames only; a partial one waits for the rest.
@@ -246,27 +313,73 @@ impl Chunker {
         }
         // One plan, committed while each cut's whole window plus the lookahead
         // is scored.
-        let cuts = plan_cuts(&cut_candidates(&segments, scored), scored, self.start);
+        let cuts = plan_cuts(
+            &cut_candidates(&segments, scored),
+            scored,
+            self.start,
+            min_chunk,
+            max_chunk,
+            if self.live { max_chunk as f64 / RATE as f64 } else { TARGET_SECONDS },
+        );
         let mut chunks = Vec::new();
         for cut in cuts {
-            if scored - self.start <= MAX_CHUNK_SAMPLES + LOOKAHEAD_SAMPLES {
+            if scored - self.start <= gate {
                 break;
             }
             chunks.push(self.take_until(cut));
         }
+        if !chunks.is_empty() {
+            self.previewed = true;
+        }
         chunks
+    }
+
+    /// Live: cuts the pending audio at a pause once speech has stopped, without
+    /// waiting for a full window. Returns nothing while speech is still going.
+    fn cut_at_pause(&mut self, max_chunk: usize) -> Vec<Vec<f32>> {
+        let scored = match self.score(false) {
+            Ok(scored) => scored,
+            Err(e) => {
+                self.stop_cutting(e);
+                return Vec::new();
+            }
+        };
+        let segments = speech_segments(&self.probs, self.frame_samples, scored);
+        // Speech is still going: nothing is final yet.
+        if segments.last().map(|segment| segment.end) != Some(scored) {
+            return Vec::new();
+        }
+        let since_speech = scored.saturating_sub(segments.last().map_or(0, |s| s.end));
+        if since_speech < LIVE_PAUSE_SAMPLES {
+            return Vec::new();
+        }
+        let pending = scored - self.start;
+        // A phrase so short it would decode worse than waiting: hold it.
+        if pending < MIN_CHUNK_SAMPLES {
+            return Vec::new();
+        }
+        let cut = self.start + pending.min(max_chunk);
+        self.previewed = true;
+        vec![self.take_until(cut)]
     }
 
     /// Cuts what is left and returns the remaining chunks, in order. Nothing
     /// more is pushed after.
     pub fn finish(&mut self) -> Vec<Vec<f32>> {
         let mut chunks = Vec::new();
-        if !self.uncut && self.len - self.start > MAX_CHUNK_SAMPLES {
+        let (min_chunk, max_chunk, target) = self.window();
+        if !self.uncut && self.len - self.start > max_chunk {
             match self.score(true) {
                 Ok(_) => {
                     let segments = speech_segments(&self.probs, self.frame_samples, self.len);
-                    let cuts =
-                        plan_cuts(&cut_candidates(&segments, self.len), self.len, self.start);
+                    let cuts = plan_cuts(
+                        &cut_candidates(&segments, self.len),
+                        self.len,
+                        self.start,
+                        min_chunk,
+                        max_chunk,
+                        target,
+                    );
                     for cut in cuts {
                         chunks.push(self.take_until(cut));
                     }

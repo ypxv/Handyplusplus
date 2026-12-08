@@ -1,14 +1,37 @@
 @import "../styles/theme.css";
 
+/* ============================================================
+   "Transcript Ghost" overlay.
+
+   One pill, one fixed shape for the whole session, and the live transcript in
+   its own bubble beside it. Nothing morphs into a panel, so the bar you speak
+   into never moves under the cursor while text arrives, and the reading surface
+   (the bubble) can grow, scroll and fade without touching the controls.
+
+   Material: the app's liquid glass (theme.css `--glass-*`), one layer deep —
+   the pill and the bubble are siblings, never glass on glass.
+   ============================================================ */
+
 :root {
-  --s-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  /* color-mix() tokens need a copy in the @supports block below. */
-  /* Near-opaque app surface (theme.css --color-background at 98%). Auto-flips
-     light/dark with --color-background, so no dark-mode override is needed. */
-  --s-surface: color-mix(in srgb, var(--color-background) 98%, transparent);
+  /* System stack first: the overlay must render every script (CJK, Devanagari,
+     Thai, Arabic, Cyrillic) with whatever the OS already ships, since it loads
+     no webfont of its own. */
+  --s-font:
+    system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto,
+    "Noto Sans", "Noto Sans CJK SC", sans-serif;
+
+  /* copy of a color-mix() token in the @supports block below */
+  --s-ghost: color-mix(in srgb, var(--color-background) 74%, transparent);
+
+  /* glass material — literal rgba tokens, so they work without color-mix() */
+  --s-tint: var(--glass-tint);
+  --s-tint-strong: var(--glass-tint-strong);
+  --s-sheen: var(--glass-sheen);
+  --s-hairline: var(--glass-hairline);
+  --s-shadow: var(--glass-shadow);
+
   /* Accent = logo pink; flips automatically via --color-logo-primary. */
   --s-accent: var(--color-logo-primary);
-  /* The rest come from theme.css, which already follows the theme setting. */
   --s-accent-soft: color-mix(
     in srgb,
     var(--color-logo-primary) 20%,
@@ -19,26 +42,21 @@
   --s-border: var(--color-line);
   --s-hair: var(--color-wash);
 
-  /* Card geometry — single source of truth for the visible overlay sizes. The
-     native overlay window (overlay.rs) is sized from these: it must be at least
-     the card's max footprint (--ov-work-w for compact, --ov-open-w for Live),
-     since the card is anchored flush to the screen edge in CSS. Keep overlay.rs
-     in sync when these change. */
-  --ov-rest-w: 172px; /* resting compact pill (minimal, recording) -- roomy enough
-                         for the English working label before the grow starts */
-  --ov-pill-w: 184px; /* base width / Live pill before it opens or collapses */
-  --ov-work-w: 216px; /* working pill (transcribing / polishing) -- wide enough to
-                         center longer labels; shared by Live (collapsed) + minimal */
-  --ov-open-w: 392px; /* Live panel, expanded */
-  --ov-base-h: 40px; /* control-row height (.sbase) */
-  --ov-cap-max-h: 64px; /* max height of the scrolling live-text region */
+  /* Geometry — single source of truth for the visible overlay sizes. The native
+     overlay window (overlay.rs) is sized from these: it must be at least the
+     stack's max footprint. Keep overlay.rs in sync when these change. */
+  --ov-rest-w: 172px; /* pill: waveform + timer + cancel */
+  --ov-work-w: 216px; /* working pill — wide enough for the longest label */
+  --ov-ghost-w: 384px; /* transcript bubble, max */
+  --ov-base-h: 40px; /* pill height */
+  --ov-ghost-max-h: 58px; /* ~2.8 lines of 13.5px/1.45 before it scrolls */
+  --ov-gap: 9px; /* pill ⇄ bubble */
 }
 
 /* No color-mix() in old WebKit; see the fallback in theme.css. */
 @supports not (color: color-mix(in srgb, red 50%, blue)) {
   :root {
-    /* Opaque instead of 98%: looks the same. */
-    --s-surface: var(--color-background);
+    --s-ghost: color-mix(in srgb, var(--color-background) 74%, transparent);
     --s-accent-soft: rgba(250, 162, 202, 0.2); /* light logo-primary at 20% */
   }
   @media (prefers-color-scheme: dark) {
@@ -53,20 +71,14 @@
     --s-accent-soft: rgba(242, 140, 187, 0.2);
   }
 }
-/* ============================================================
-   Unified overlay stage — one fixed, transparent container shared by the compact
-   pill and the Live panel (both render the same `.scard` base). The card is
-   anchored flush to the screen-edge side (bottom by default, top when placed up
-   top) and centered horizontally, so the visible card sits exactly
-   OVERLAY_*_OFFSET from the screen edge regardless of window height — only the
-   offsets in overlay.rs move it. Pops scale from that edge, so the card is never
-   drawn past it (matters for the 4px top offset on Windows/Linux).
-   ============================================================ */
+
+/* The stage: fixed, transparent, one card centered and flush to the screen edge
+   it was placed on. Only the offsets in overlay.rs move it. */
 .ov-stage {
   position: fixed;
   inset: 0;
   display: flex;
-  justify-content: center; /* horizontal centering, kept for both forms */
+  justify-content: center;
   align-items: flex-end; /* bottom placement: flush to the bottom edge */
   font-family: var(--s-font);
 }
@@ -74,8 +86,7 @@
   align-items: flex-start; /* top placement: flush to the top edge */
 }
 
-/* Compact pill: fade the whole container in/out (the pill itself never pops or
-   morphs). */
+/* Compact form: fade the container in/out (the pill never pops or morphs). */
 .ov-fade {
   opacity: 0;
   transition: opacity 200ms ease-out;
@@ -84,295 +95,109 @@
   opacity: 1;
 }
 
-/* Top placement, Live panel: stack the control pill above the text region so the
-   card grows downward from its top edge (oldest line under the pill, newest at
-   the bottom) — mirroring the bottom overlay's upward flow. The compact pill has
-   no flowing text, so this only affects the Live panel. The text region keeps the
-   same fade + scroll-pin; older lines dissolve up under the pill. */
-.ov-stage.top .scard {
-  /* column-reverse stacks the control pill above the text region. */
-  flex-direction: column-reverse;
+/* ============================================================
+   Stack — pill + bubble, in DOM order: bubble first, pill last, so the pill
+   sits flush against the screen edge at both placements.
+   ============================================================ */
+.sstack {
+  display: flex;
+  flex-direction: column; /* bottom: bubble above, pill flush at the bottom */
+  align-items: center;
+  max-width: 100vw;
+  flex: none;
+  transform-origin: bottom center;
+  animation: sstack-pop 460ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ov-stage.top .sstack {
+  flex-direction: column-reverse; /* top: pill first, bubble grows downward */
   transform-origin: top center;
 }
-.ov-stage.top .stext-cap {
-  /* Mirror of the bottom overlay (top: 12 / bottom: 0): the first line sits flush
-     under the pill and the breathing room moves below the text. The top fade is
-     off at rest — at zero top padding it would dim the resting first line — and
-     switches on (below) only once text overflows. */
-  padding-top: 0;
-  padding-bottom: 12px;
-  -webkit-mask-image: none;
-  mask-image: none;
-}
-/* Once live text overflows, fade older lines up under the pill, matching the
-   bottom overlay's top fade. Gated on `.overflowing` so a short resting line
-   (sitting at the very top) is never dimmed. */
-.ov-stage.top .stext-cap.overflowing {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
-}
-.ov-stage.top .stext-cap p {
-  /* Top-anchor short text just under the pill; on overflow the cap still pins to
-     the bottom (newest visible) and older lines fade off the top, same as bottom. */
-  margin: 0;
-}
-
-/* Shared base card. Flat: theme surface + hairline border, no shadow or blur. */
-.scard {
-  width: var(--ov-pill-w);
-  /* Never wider than the window: an unaccounted content zoom degrades to a
-     narrower card instead of clipping. 2px = our border (no border-box reset). */
-  max-width: calc(100vw - 2px);
-  border-radius: 24px;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  flex: none; /* hold our own width; never let the stage flex shrink the card */
-  transform-origin: bottom center;
-  background: var(--s-surface);
-  border: 1px solid var(--s-border);
-  /* Flat: no drop shadow, no backdrop blur/saturate (was a glassy gradient look). */
-  /* pop-in plays on mount; morph (width/radius) is a transition */
-  animation: scard-pop 460ms cubic-bezier(0.22, 1, 0.36, 1);
-  transition:
-    width 460ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-radius 460ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform, width, opacity;
-}
-@keyframes scard-pop {
+@keyframes sstack-pop {
   from {
     opacity: 0;
-    /* Scale from the anchored edge (transform-origin) — never translate past it. */
-    transform: scale(0.92);
+    transform: scale(0.94);
   }
   to {
     opacity: 1;
     transform: none;
   }
 }
-.scard.leaving {
+.sstack.leaving {
   opacity: 0;
   transform: scale(0.96);
   transition:
     opacity 240ms ease,
     transform 300ms ease;
 }
-.scard.open {
-  width: var(--ov-open-w);
-  border-radius: 16px;
-}
-.scard.working {
-  width: var(--ov-work-w);
-  border-radius: 18px;
-}
 
-/* Compact form: two fixed widths so the recording→working change is an animatable
-   width transition (intrinsic max-content can't be transitioned, and every label
-   is short enough to fit the resting pill, so content-sizing produced no visible
-   grow). The resting pill hugs the waveform; the working pill is roomy enough to
-   center the longest label — the .swork-label ellipsis is only a safety net past it.
-   A notice hugs its title instead, so RecordingOverlay.tsx measures that width and
-   sets it inline, which keeps it animatable. */
-.scard.compact {
-  animation: none;
+/* ============================================================
+   Pill — the thing you speak into. One row: waveform | timer | cancel, or
+   spinner | label | cancel, or notice badge | title.
+   ============================================================ */
+.spill {
+  box-sizing: border-box;
+  flex: none;
   width: var(--ov-rest-w);
+  height: var(--ov-base-h);
+  border-radius: calc(var(--ov-base-h) / 2);
+  overflow: hidden;
+  background-color: var(--s-tint-strong);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow:
+    inset 0 1px 0 var(--s-sheen),
+    inset 0 0 0 1px var(--s-hairline),
+    var(--s-shadow);
+  transition:
+    width 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 460ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.scard.compact.cworking {
+/* Working pill: wider, so a long localized label is centered rather than cut.
+   The .swork-label ellipsis below is only a safety net past this width. */
+.spill.working {
   width: var(--ov-work-w);
 }
-
-/* Notice: badge and title, in the pill and the Live panel. */
-.scard.cnotice {
+/* A notice hugs its title: RecordingOverlay.tsx measures that width and sets it
+   inline, which keeps it animatable (intrinsic width is not). */
+.spill.cnotice {
   cursor: pointer;
 }
-.scard.cnotice:not(.open) {
-  border-radius: 24px;
-}
-.scard.level-error {
-  --notice: var(--color-error);
-}
-.scard.level-warning {
-  --notice: var(--color-warning);
-}
-.sbase.snotice {
-  grid-template-columns: auto minmax(0, max-content);
-  justify-content: center;
-  gap: 7px;
-  padding: 0 13px;
-}
-.nglyph {
-  display: block;
-  width: 16px;
-  height: 16px;
-  flex: none;
-  color: var(--notice);
-}
-.nlabel {
-  font-size: 12px;
-  color: var(--color-text);
-  white-space: nowrap;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* Measures the full title, since the visible one can be cut off. */
-.nlabel.nprobe {
-  position: absolute;
-  visibility: hidden;
-  overflow: visible;
-}
-.stext-cap .ndetail {
-  display: block;
-  color: var(--s-muted);
-  font-style: normal;
-  font-size: 13px;
-  line-height: 1.4;
-}
 
-/* text region — auto-height open via grid-rows trick; region fades as a whole */
-.stext {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transition:
-    grid-template-rows 440ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 260ms ease;
-}
-.scard.open .stext {
-  grid-template-rows: 1fr;
-  opacity: 1;
-}
-.stext-clip {
-  overflow: hidden;
-  min-height: 0;
-}
-.stext-cap {
-  /* Vertical counterpart of the .scard clamp: show fewer lines rather than clip.
-     20px = cap padding (12) + card borders (2) + 6px slack for zoom rounding. */
-  max-height: min(var(--ov-cap-max-h), calc(100vh - var(--ov-base-h) - 20px));
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  display: flex;
-  flex-direction: column;
-  padding-top: 12px;
-  padding-bottom: 0px;
-  padding-left: 14px;
-  padding-right: 14px;
-  font-size: 15px;
-  font-style: italic;
-  line-height: 1.35;
-  letter-spacing: -0.003em;
-  color: var(--color-text);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 18px);
-  scrollbar-width: none; /* Firefox */
-  -ms-overflow-style: none; /* legacy Edge */
-}
-/* Hide the scrollbar (WebKit/Chromium) — scroll-back is signalled by the fade. */
-.stext-cap::-webkit-scrollbar {
-  display: none;
-}
-.stext-cap p {
-  /* Bottom-anchor the text when it's shorter than the viewport, avoiding the
-     justify-content:flex-end overflow bug that makes the top unscrollable. */
-  margin: auto 0 0;
-}
-.stext-cap .tentative {
-  color: inherit;
-}
-.stext-cap .sloading {
-  color: var(--s-muted);
-}
-.scaret {
-  display: inline-block;
-  width: 2px;
-  height: 1.02em;
-  translate: 0 3px;
-  margin-left: 1px;
-  background: var(--s-accent);
-  border-radius: 2px;
-  animation: scaret-blink 1.05s steps(1) infinite;
-}
-@keyframes scaret-blink {
-  50% {
-    opacity: 0;
-  }
-}
-
-/* base row — dot (left) | waveform (center) | timer + cancel (right).
-   Same structure for pill & panel; the dot stays anchored left in both. */
-.sbase {
-  height: var(--ov-base-h);
-  flex: none; /* the control row never squashes; only the text region gives */
-  padding: 0 10px;
-  display: grid;
-  /* Equal side columns (min 22px to hold the cancel button) keep the center item
-     — waveform or label — centered whether the pill is at min width or content-
-     sized. */
-  grid-template-columns: minmax(22px, 1fr) auto minmax(22px, 1fr);
-  align-items: center;
-}
-.sbase-l {
-  display: flex;
-  padding-left: 5px;
-  align-items: center;
-  justify-self: start;
-}
-.sbase-r {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  justify-self: end;
-}
-.sdot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex: none;
-  box-sizing: border-box;
-  transition:
-    background-color 180ms ease,
-    opacity 180ms ease;
-}
-.sdot.ready {
-  background: var(--s-accent);
-  opacity: 1;
-  animation: sdot-pulse 1.9s infinite;
-}
-/* A quiet neutral dot while the host has not delivered its first sample yet. */
-.sdot.arming {
-  background: var(--s-muted);
-  opacity: 0.45;
+/* Compact form (Minimal / transcribing / processing): the pill stands alone, so
+   it fades with the stage instead of popping, and its width change between
+   recording and working is the one morph left in the overlay. */
+.spill.compact {
   animation: none;
 }
-@keyframes sdot-pulse {
-  0% {
-    box-shadow: 0 0 0 0 var(--s-accent-soft);
-  }
-  70% {
-    box-shadow: 0 0 0 7px transparent;
-  }
-}
-.stimer {
-  font-size: 12px;
-  color: var(--s-faint);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  opacity: 0;
-  transition: opacity 240ms ease 80ms;
-}
-.scard.open .stimer {
-  opacity: 1;
+.spill.compact.cworking {
+  width: var(--ov-work-w);
 }
 
-/* Waveform — reactive only after the first microphone callback. While arming,
-   a muted travelling pulse acknowledges the shortcut without pretending that
-   audio levels are already being received. */
+/* Row: auto | 1fr | auto. Columns follow the inline direction, so an RTL locale
+   flips waveform/notice-badge to the right and the cancel button to the left
+   with no directional rules. */
+.srow {
+  height: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  padding-inline: 10px;
+}
+/* Notice: badge | title, centered, with the measured width doing the hugging. */
+.srow.snotice {
+  padding-inline: 13px;
+  gap: 7px;
+}
+
+/* ---- waveform ---------------------------------------------------------- */
+/* Reactive only after the first microphone callback. While arming, a muted
+   travelling pulse acknowledges the shortcut without pretending that audio
+   levels are already being received. */
 .swave {
   display: flex;
   align-items: center;
   gap: 3px;
-  padding-right: 8px;
   height: 18px;
   flex: none;
 }
@@ -419,6 +244,62 @@
     opacity: 0.7;
   }
 }
+
+/* ---- timer ------------------------------------------------------------- */
+/* Hairline + mono digits. Tabular figures keep the pill from twitching when the
+   seconds roll from 9 to 10 (and across scripts that render wider digits). */
+.smeta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  justify-self: center;
+}
+.ssep {
+  width: 1px;
+  height: 13px;
+  flex: none;
+  background: var(--s-border);
+}
+.stimer {
+  font-size: 12px;
+  line-height: 1;
+  color: var(--s-muted);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+/* ---- working state (transcribing / polishing) --------------------------- */
+.sspinner {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid var(--s-hair);
+  border-top-color: var(--s-accent);
+  animation: sspin 0.7s linear infinite;
+  flex: none;
+  box-sizing: border-box;
+}
+@keyframes sspin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.swork-label {
+  font-size: 12px;
+  color: var(--s-muted);
+  text-align: center;
+  white-space: nowrap;
+  /* Safety net: ellipsize rather than clip if a translation exceeds the pill. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- cancel ------------------------------------------------------------ */
 .sx {
   width: 22px;
   height: 22px;
@@ -453,28 +334,152 @@
   transform: scale(0.95);
 }
 
-/* working state (transcribing / polishing) — spinner + label */
-.sspinner {
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  border: 2px solid var(--s-hair);
-  border-top-color: var(--s-accent);
-  animation: sspin 0.7s linear infinite;
+/* ---- notice ------------------------------------------------------------ */
+.spill.level-error {
+  --notice: var(--color-error);
+}
+.spill.level-warning {
+  --notice: var(--color-warning);
+}
+.nglyph {
+  display: block;
+  width: 16px;
+  height: 16px;
   flex: none;
+  color: var(--notice);
 }
-@keyframes sspin {
-  to {
-    transform: rotate(1turn);
-  }
-}
-.swork-label {
+.nlabel {
   font-size: 12px;
-  color: var(--s-muted);
+  color: var(--color-text);
   white-space: nowrap;
-  padding: 0 8px; /* breathing room from the spinner / cancel when content-sized */
-  /* Safety net: ellipsize rather than clip if a label exceeds the max pill width. */
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Measures the full title, since the visible one can be cut off. */
+.nlabel.nprobe {
+  position: absolute;
+  visibility: hidden;
+  overflow: visible;
+}
+
+/* ============================================================
+   Bubble — the transcript. Opens with a row-height transition (an intrinsic
+   height can't be animated), scroll-pins to the newest line, and fades the
+   oldest line off its top edge once the text overflows.
+   ============================================================ */
+.sghost {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  margin-block: 0;
+  max-width: var(--ov-ghost-w);
+  border-radius: 14px;
+  background-color: var(--s-ghost);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  backdrop-filter: blur(18px) saturate(170%);
+  box-shadow:
+    inset 0 1px 0 var(--s-sheen),
+    inset 0 0 0 1px var(--s-hairline),
+    var(--s-shadow);
+  transition:
+    grid-template-rows 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 240ms ease,
+    margin-block 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sstack.open .sghost {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+/* The gap lives on the bubble, not on the stack, so a collapsed bubble adds no
+   space at all. It moves to the opposite side when the pill is at the top. */
+.ov-stage.bottom .sstack.open .sghost {
+  margin-block-end: var(--ov-gap);
+}
+.ov-stage.top .sstack.open .sghost {
+  margin-block-start: var(--ov-gap);
+}
+.spill.cnotice,
+.sghost.cnotice {
+  cursor: pointer;
+}
+.sghost-clip {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.sghost-cap {
+  /* Vertical counterpart of the bubble clamp: show fewer lines rather than clip.
+     20px = padding (18) + a 2px slack for zoom rounding. */
+  max-height: min(
+    var(--ov-ghost-max-h),
+    calc(100vh - var(--ov-base-h) - 20px)
+  );
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 9px 14px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  letter-spacing: -0.002em;
+  text-align: center;
+  color: var(--color-text);
+  scrollbar-width: none; /* Firefox */
+  -ms-overflow-style: none; /* legacy Edge */
+}
+/* Hide the scrollbar (WebKit/Chromium) — scroll-back is signalled by the fade. */
+.sghost-cap::-webkit-scrollbar {
+  display: none;
+}
+/* Only once the text actually overflows: a short resting line sits at the top
+   padding edge, where a fade would dim it. */
+.sghost-cap.overflowing {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 14px);
+}
+.sghost-cap p {
+  margin: 0;
+}
+.sghost-cap .tentative {
+  color: inherit;
+}
+.sghost-cap .sloading {
+  color: var(--s-muted);
+}
+.sghost-cap .ndetail {
+  display: block;
+  color: var(--s-muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.scaret {
+  display: inline-block;
+  width: 2px;
+  height: 1.02em;
+  translate: 0 3px;
+  margin-inline-start: 1px;
+  background: var(--s-accent);
+  border-radius: 2px;
+  animation: scaret-blink 1.05s steps(1) infinite;
+}
+@keyframes scaret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* The overlay floats over other apps; respect a reduced-motion preference by
+   dropping the pops and slides, keeping only the state changes. */
+@media (prefers-reduced-motion: reduce) {
+  .sstack,
+  .spill,
+  .sghost,
+  .ov-fade {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+  .swave.arming i {
+    animation: none;
+    opacity: 0.4;
+  }
 }

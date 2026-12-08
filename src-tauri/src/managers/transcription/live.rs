@@ -61,17 +61,23 @@ impl<'a> LiveSession<'a> {
             LiveDecode::Chunked => {
                 info!("Live long-form chunking started (model '{}')", model_id);
                 let backend = settings.vad_backend;
-                LiveDecoder::Chunked(Box::new(ChunkedDecode::new(
-                    tm,
-                    tm.engine.cancel_mark(),
-                    ChunkSetup::Pending(Box::new(PendingSetup {
-                        plan,
-                        info: info.clone(),
-                        settings,
-                    })),
-                    model_id,
-                    backend,
-                )))
+                // Marked live so the stop path keeps the Live overlay (with the
+                // transcript already on it) instead of the compact pill.
+                tm.stream_active.store(true, Ordering::Release);
+                LiveDecoder::Chunked(Box::new(
+                    ChunkedDecode::new(
+                        tm,
+                        tm.engine.cancel_mark(),
+                        ChunkSetup::Pending(Box::new(PendingSetup {
+                            plan,
+                            info: info.clone(),
+                            settings,
+                        })),
+                        model_id,
+                        backend,
+                    )
+                    .with_preview(),
+                ))
             }
         };
         Some(Self { decoder })

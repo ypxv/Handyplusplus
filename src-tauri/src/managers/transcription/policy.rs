@@ -46,12 +46,15 @@ pub enum BatchDecode {
     Whole,
 }
 
-/// Streaming wins: a streaming model handles long audio itself. Otherwise
-/// long audio is chunked unless the model keeps its accuracy on it.
+/// Streaming wins. A model that doesn't stream is still cut at pauses so the
+/// overlay can show text while the user speaks: a long-form model decodes long
+/// audio in one run accurately, but that means nothing to show until the stop.
+/// The Live overlay is a promise of text during the recording, so chunking is
+/// on whenever long-form chunking is.
 pub fn live_decode(model: ModelTraits, long_form_chunking: bool) -> LiveDecode {
     if model.streaming {
         LiveDecode::Stream
-    } else if long_form_chunking && !model.long_form {
+    } else if long_form_chunking {
         LiveDecode::Chunked
     } else {
         LiveDecode::None

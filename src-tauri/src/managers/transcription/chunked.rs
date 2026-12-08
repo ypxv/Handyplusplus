@@ -6,12 +6,12 @@ use std::time::Instant;
 use log::info;
 use transcribe_cpp::Transcript;
 
-use super::{RunSetup, TranscriptionManager};
+use super::{emit_stream_text, join_chunks, PreviewScript, RunSetup, TranscriptionManager};
 use crate::audio_toolkit::chunking::Chunker;
 use crate::engine_supervisor::{CancelMark, EngineError, LoadedInfo};
 use crate::language_detection::Plan;
 use crate::managers::audio::create_detector;
-use crate::settings::{AppSettings, VadBackend};
+use crate::settings::{get_settings, AppSettings, VadBackend};
 
 /// How a chunked decode's runs are set up: known up front (a whole clip), or
 /// once the first chunk's audio can pick the language (a live recording).
@@ -54,6 +54,10 @@ pub(super) struct ChunkedDecode<'a> {
     /// The first run that failed or was cancelled; nothing more is decoded
     /// after it.
     failure: Option<EngineError>,
+    /// Emit the text decoded so far to the overlay after every chunk. Set for a
+    /// live recording, where a non-streaming model still has to show something
+    /// while the user is speaking; a batch clip has no overlay to fill.
+    preview: bool,
 }
 
 impl<'a> ChunkedDecode<'a> {
@@ -74,7 +78,16 @@ impl<'a> ChunkedDecode<'a> {
             chunker: Chunker::new(Box::new(move || create_detector(backend, &app_handle))),
             transcripts: Vec::new(),
             failure: None,
+            preview: false,
         }
+    }
+
+    /// Emits the decoded text to the overlay after each chunk (live only), and
+    /// switches the chunker to the early-cut plan the overlay needs.
+    pub(super) fn with_preview(mut self) -> Self {
+        self.preview = true;
+        self.chunker = self.chunker.live();
+        self
     }
 
     /// A whole clip's chunks, decoded in order, and the setup they ran with.
@@ -156,6 +169,7 @@ impl<'a> ChunkedDecode<'a> {
             {
                 Ok(transcript) => {
                     self.transcripts.push(transcript);
+                    self.announce_preview();
                     // Real-time factor: audio seconds decoded per second of
                     // wall clock. Floored so a near-instant decode reports a
                     // large factor instead of infinity.
@@ -174,5 +188,23 @@ impl<'a> ChunkedDecode<'a> {
                 }
             }
         }
+    }
+
+    /// Sends the recording's transcript so far to the overlay. Committed text
+    /// only: a chunk is a finished decode, so nothing here is tentative. The
+    /// script preference (e.g. Chinese simplified/traditional) is applied once
+    /// per chunk, exactly as the streaming path applies it per revision.
+    fn announce_preview(&mut self) {
+        if !self.preview || self.transcripts.is_empty() {
+            return;
+        }
+        let settings = get_settings(&self.tm.app_handle);
+        // The setup is resolved by the chunk just decoded, so this never falls
+        // back to guessing a language from empty audio.
+        let output_language = self.setup.resolve(self.tm, &[]).output_language(&settings, None);
+        let script = PreviewScript::new(settings.chinese_script, &output_language);
+        let (text, _) = join_chunks(self.transcripts.clone());
+        let (committed, _) = script.convert(&text, "");
+        emit_stream_text(&self.tm.app_handle, &committed, "");
     }
 }

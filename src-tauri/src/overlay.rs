@@ -51,9 +51,12 @@ tauri_panel! {
 const OVERLAY_WIDTH: f64 = 266.0;
 const OVERLAY_HEIGHT: f64 = 50.0;
 
-// Actual is 394x118, just a little extra
+// Live overlay (streaming / live notice): the pill plus the transcript bubble
+// above (or below) it. Tallest stack = 40 pill + 9 gap + 76 bubble
+// (--ov-base-h + --ov-gap + --ov-ghost-max-h + padding), so 136 leaves slack for
+// the pop-in scale and text zoom.
 const OVERLAY_STREAM_WIDTH: f64 = 400.0;
-const OVERLAY_STREAM_HEIGHT: f64 = 120.0;
+const OVERLAY_STREAM_HEIGHT: f64 = 136.0;
 
 const NOTICE_STATE: &str = "notice";
 const LIVE_NOTICE_STATE: &str = "live_notice";
