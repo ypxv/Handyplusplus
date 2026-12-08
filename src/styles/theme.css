@@ -126,6 +126,61 @@
     var(--dark-color-background)
   );
 
+  /* Liquid glass: the navigation layer's material. A translucent tint over a
+     frosted backdrop, a bright specular edge on top, and a soft drop shadow so
+     the panel floats. Content never uses this — rails, bars, panels, dialogs
+     and toasts only, one glass layer deep (glass can't sample glass). */
+  --light-glass-tint: rgba(255, 255, 255, 0.62);
+  --dark-glass-tint: rgba(52, 51, 49, 0.58);
+  --light-glass-tint-strong: rgba(255, 255, 255, 0.8);
+  --dark-glass-tint-strong: rgba(38, 37, 35, 0.74);
+  --light-glass-edge: rgba(255, 255, 255, 0.9);
+  --dark-glass-edge: rgba(255, 255, 255, 0.16);
+  --light-glass-hairline: rgba(56, 39, 49, 0.1);
+  --dark-glass-hairline: rgba(255, 255, 255, 0.1);
+  --light-glass-sheen: rgba(255, 255, 255, 0.7);
+  --dark-glass-sheen: rgba(255, 255, 255, 0.14);
+  --light-glass-shadow: 0 18px 48px -24px rgba(15, 15, 15, 0.38);
+  --dark-glass-shadow: 0 20px 56px -26px rgba(0, 0, 0, 0.7);
+  /* Opaque stand-ins for engines without backdrop-filter. */
+  --light-glass-fallback: #ffffff;
+  --dark-glass-fallback: #333230;
+
+  /* The ambient wash behind the whole window: the light the glass refracts.
+     Without something behind it, frosted panels read as flat grey. */
+  --light-ambient:
+    radial-gradient(
+      70% 55% at 8% -8%,
+      color-mix(in srgb, var(--light-color-logo-primary) 46%, transparent) 0%,
+      transparent 62%
+    ),
+    radial-gradient(
+      62% 55% at 96% -2%,
+      color-mix(in srgb, #b9a7ee 52%, transparent) 0%,
+      transparent 64%
+    ),
+    radial-gradient(
+      90% 70% at 50% 112%,
+      color-mix(in srgb, var(--light-color-logo-primary) 20%, transparent) 0%,
+      transparent 66%
+    );
+  --dark-ambient:
+    radial-gradient(
+      70% 55% at 8% -8%,
+      color-mix(in srgb, var(--dark-color-logo-primary) 26%, transparent) 0%,
+      transparent 62%
+    ),
+    radial-gradient(
+      62% 55% at 96% -2%,
+      color-mix(in srgb, #7c68c0 34%, transparent) 0%,
+      transparent 64%
+    ),
+    radial-gradient(
+      90% 70% at 50% 112%,
+      color-mix(in srgb, var(--dark-color-logo-primary) 14%, transparent) 0%,
+      transparent 66%
+    );
+
   /* Tokens that do not change between light and dark */
   --color-background-ui: #da5893;
   --color-mid-gray: #808080;
@@ -151,6 +206,16 @@
   --color-moss-wash: var(--light-color-moss-wash);
   --color-warning-wash: var(--light-color-warning-wash);
   --color-error-wash: var(--light-color-error-wash);
+
+  /* Glass material (see the palette above). */
+  --glass-tint: var(--light-glass-tint);
+  --glass-tint-strong: var(--light-glass-tint-strong);
+  --glass-edge: var(--light-glass-edge);
+  --glass-hairline: var(--light-glass-hairline);
+  --glass-sheen: var(--light-glass-sheen);
+  --glass-shadow: var(--light-glass-shadow);
+  --glass-fallback: var(--light-glass-fallback);
+  --ambient-wash: var(--light-ambient);
 
   /* Grey steps: secondary text, hints/icons, control edges, dividers, hover fill. */
   --color-ink-2: color-mix(in srgb, var(--color-text) 60%, transparent);
@@ -189,6 +254,15 @@
     --color-moss-wash: var(--dark-color-moss-wash);
     --color-warning-wash: var(--dark-color-warning-wash);
     --color-error-wash: var(--dark-color-error-wash);
+
+    --glass-tint: var(--dark-glass-tint);
+    --glass-tint-strong: var(--dark-glass-tint-strong);
+    --glass-edge: var(--dark-glass-edge);
+    --glass-hairline: var(--dark-glass-hairline);
+    --glass-sheen: var(--dark-glass-sheen);
+    --glass-shadow: var(--dark-glass-shadow);
+    --glass-fallback: var(--dark-glass-fallback);
+    --ambient-wash: var(--dark-ambient);
   }
 }
 
@@ -222,6 +296,15 @@
   --color-moss-wash: var(--light-color-moss-wash);
   --color-warning-wash: var(--light-color-warning-wash);
   --color-error-wash: var(--light-color-error-wash);
+
+  --glass-tint: var(--light-glass-tint);
+  --glass-tint-strong: var(--light-glass-tint-strong);
+  --glass-edge: var(--light-glass-edge);
+  --glass-hairline: var(--light-glass-hairline);
+  --glass-sheen: var(--light-glass-sheen);
+  --glass-shadow: var(--light-glass-shadow);
+  --glass-fallback: var(--light-glass-fallback);
+  --ambient-wash: var(--light-ambient);
 }
 
 :root[data-theme="dark"] {
@@ -244,6 +327,15 @@
   --color-moss-wash: var(--dark-color-moss-wash);
   --color-warning-wash: var(--dark-color-warning-wash);
   --color-error-wash: var(--dark-color-error-wash);
+
+  --glass-tint: var(--dark-glass-tint);
+  --glass-tint-strong: var(--dark-glass-tint-strong);
+  --glass-edge: var(--dark-glass-edge);
+  --glass-hairline: var(--dark-glass-hairline);
+  --glass-sheen: var(--dark-glass-sheen);
+  --glass-shadow: var(--dark-glass-shadow);
+  --glass-fallback: var(--dark-glass-fallback);
+  --ambient-wash: var(--dark-ambient);
 }
 
 /* No color-mix() in old WebKit (macOS 10.15–12): these tokens resolve to
@@ -268,6 +360,15 @@
     --dark-color-warning-wash: #494028;
     --light-color-error-wash: #f7e1e1;
     --dark-color-error-wash: #493533;
+
+    --light-ambient:
+      radial-gradient(70% 55% at 8% -8%, rgba(250, 162, 202, 0.46) 0%, transparent 62%),
+      radial-gradient(62% 55% at 96% -2%, rgba(185, 167, 238, 0.52) 0%, transparent 64%),
+      radial-gradient(90% 70% at 50% 112%, rgba(250, 162, 202, 0.2) 0%, transparent 66%);
+    --dark-ambient:
+      radial-gradient(70% 55% at 8% -8%, rgba(242, 140, 187, 0.26) 0%, transparent 62%),
+      radial-gradient(62% 55% at 96% -2%, rgba(124, 104, 192, 0.34) 0%, transparent 64%),
+      radial-gradient(90% 70% at 50% 112%, rgba(242, 140, 187, 0.14) 0%, transparent 66%);
 
     --color-line-strong: rgba(128, 128, 128, 0.8);
     --color-line: rgba(128, 128, 128, 0.2);

@@ -265,8 +265,90 @@
   fill: var(--color-wordmark);
 }
 
+/* Handy++ — the "++" that sits beside the wordmark. Same ink as the wordmark,
+   with the glass sheen on its top edge so it reads as part of the same mark. */
+.wordmark-plus {
+  color: var(--color-wordmark);
+  text-shadow: 0 1px 0 var(--glass-sheen);
+  letter-spacing: -0.06em;
+}
+
 .logo-stroke {
   fill: var(--color-wordmark-stroke);
   stroke: var(--color-wordmark-stroke);
   stroke-width: 1;
 }
+
+/* ── Liquid glass ──────────────────────────────────────────────────────────
+   One material, applied one layer deep to the navigation surface: the sidebar
+   rail, the footer bar, settings panels, dialogs and toasts. Controls that sit
+   inside a panel keep flat translucent tints — frost on frost reads muddy and
+   costs a backdrop layer per element. The sheen in the top edge is the
+   specular highlight: light catches the lip, the body stays soft. */
+
+.glass-surface {
+  background-color: var(--glass-tint);
+  -webkit-backdrop-filter: blur(24px) saturate(155%);
+  backdrop-filter: blur(24px) saturate(155%);
+  box-shadow:
+    inset 0 1px 0 var(--glass-sheen),
+    inset 0 0 0 1px var(--glass-hairline),
+    var(--glass-shadow);
+}
+
+/* Settings panels and dialogs: denser tint so text keeps its contrast. */
+.glass-surface-dense {
+  background-color: var(--glass-tint-strong);
+}
+
+/* The ambient wash the glass refracts. Fixed, behind everything, and inert. */
+.app-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--color-background);
+  background-image: var(--ambient-wash);
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+}
+
+/* Frost only where a backdrop actually exists. Windows on old WebKit and
+   reduced-transparency users get the opaque tint instead; the layout, edges
+   and shadows are identical, so nothing shifts. */
+@supports not (
+  (backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))
+) {
+  .glass-surface {
+    background-color: var(--glass-fallback);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass-surface {
+    background-color: var(--glass-fallback);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Glass on interactive rows: the lip brightens, the body lifts a hair. */
+.glass-hover {
+  transition:
+    background-color 160ms ease-out,
+    box-shadow 160ms ease-out;
+}
+
+.glass-hover:hover {
+  box-shadow:
+    inset 0 1px 0 var(--glass-sheen),
+    inset 0 0 0 1px var(--glass-hairline),
+    0 6px 18px -12px rgba(0, 0, 0, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-hover {
+    transition: none;
+  }
+}
+

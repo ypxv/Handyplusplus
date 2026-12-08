@@ -93,8 +93,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
     .map(([id, config]) => ({ id: id as SidebarSection, ...config }));
 
   return (
-    <div className="flex flex-col w-40 h-full border-e border-line items-center px-2">
-      <HandyTextLogo width={120} className="m-4" />
+    <div className="glass-surface flex flex-col w-44 h-full border-e border-line items-center px-2">
+      <div className="flex w-full items-end justify-center gap-0.5 ps-2 pt-4 pb-3">
+        <HandyTextLogo width={104} />
+        {/* Handy++ — the fork's wordmark lives beside the logo, not inside it,
+            so the upstream SVG stays byte-identical. */}
+        <span
+          className="wordmark-plus select-none pb-[2px] text-2xl font-bold leading-none"
+          aria-hidden="true"
+        >
+          ++
+        </span>
+      </div>
       <div className="flex flex-col w-full items-center gap-1 pt-2 border-t border-line">
         {availableSections.map((section) => {
           const Icon = section.icon;
@@ -103,10 +113,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
           return (
             <div
               key={section.id}
-              className={`flex gap-2 items-center p-2 w-full rounded-lg cursor-pointer transition-colors ${
+              className={`glass-hover flex gap-2 items-center p-2 w-full rounded-xl cursor-pointer ${
                 isActive
-                  ? "bg-logo-primary/80"
-                  : "hover:bg-line hover:opacity-100 opacity-85"
+                  ? "bg-logo-primary/35 shadow-[inset_0_1px_0_var(--glass-sheen)]"
+                  : "hover:bg-wash opacity-85 hover:opacity-100"
               }`}
               onClick={() => onSectionChange(section.id)}
             >

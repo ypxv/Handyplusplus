@@ -96,6 +96,12 @@ export const Welcome: React.FC<WelcomeProps> = ({ progress, onContinue }) => {
         <div className="mb-[10px] inline-flex items-end gap-[8px] leading-none">
           <Mascot size={54} animation={wave ? "wave" : null} />
           <HandyTextLogo width={112} className="mb-[4px] block" />
+          <span
+            className="wordmark-plus mb-[8px] text-[26px] font-bold leading-none"
+            aria-hidden="true"
+          >
+            ++
+          </span>
         </div>
         <ScreenHeader
           title={t("onboarding.welcome.title")}

@@ -319,8 +319,10 @@ function App() {
     content = (
       <div
         dir={direction}
-        className="h-screen flex flex-col select-none cursor-default"
+        className="relative h-screen flex flex-col select-none cursor-default"
       >
+        {/* The wash the glass refracts; fixed, inert, behind everything. */}
+        <div className="app-ambient" aria-hidden="true" />
         <ErrorBoundary context="What's New">
           <WhatsNewGate />
         </ErrorBoundary>

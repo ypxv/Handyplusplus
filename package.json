@@ -3,6 +3,10 @@
   "private": true,
   "version": "0.10.3",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wnuczeq/Handyplusplus"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",

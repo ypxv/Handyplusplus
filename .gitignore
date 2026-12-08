@@ -43,5 +43,9 @@ blob-report/
 # Nix build output
 result
 
+# Local build tooling: portable CMake, the local tauri config override and
+# build logs. Machine-local, never part of the source tree.
+.tools/
+
 # Python bytecode (scripts/)
 __pycache__/
