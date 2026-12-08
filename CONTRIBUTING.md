@@ -309,9 +309,8 @@ Look for issues labeled `good first issue` or `help wanted` if you're new to the
 
 ## 📞 Getting Help
 
-- **Discord**: Join our [Discord community](https://discord.com/invite/WVBeWsNXK4)
-- **Discussions**: Ask questions in [GitHub Discussions](https://github.com/cjpais/Handy/discussions)
-- **Email**: Reach out at [contact@handy.computer](mailto:contact@handy.computer)
+- **Issues**: Open an [issue](https://github.com/wnuczeq/Handyplusplus/issues) on this repository
+- **Upstream**: Report engine, model or platform bugs against [cjpais/Handy](https://github.com/cjpais/Handy/issues) first — this fork only changes the shell and the build configuration
 
 ## 📜 License
 
