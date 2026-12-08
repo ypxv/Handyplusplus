@@ -44,8 +44,10 @@ blob-report/
 result
 
 # Local build tooling: portable CMake, the local tauri config override and
-# build logs. Machine-local, never part of the source tree.
-.tools/
+# build logs. Machine-local, never part of the source tree — except the build
+# driver itself, which BUILD.md tells contributors to run.
+.tools/*
+!.tools/build.ps1
 
 # Python bytecode (scripts/)
 __pycache__/

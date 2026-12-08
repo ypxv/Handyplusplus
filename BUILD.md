@@ -99,6 +99,22 @@ bun run tauri build
 
 This compiles a release binary and generates platform-specific bundles (deb, rpm, AppImage on Linux; dmg on macOS; msi on Windows).
 
+### 5. Iterating on a Build
+
+The release profile is `lto = true` and `codegen-units = 1` — the whole binary is optimised as a single unit, which is most of what a full rebuild costs. Two ways around it while you work:
+
+```bash
+# UI work: Vite serves the frontend, Rust rebuilds in the dev profile.
+# React changes reload without touching Rust at all.
+bun tauri dev
+
+# Need a real executable to test? Release code, no fat LTO:
+powershell -File .tools/build.ps1 -Fast
+powershell -File .tools/build.ps1 -Fast -NoBundle   # skip the installer
+```
+
+`-Fast` keeps the `release` profile name and its output path, so Tauri finds the binary and bundles it as usual; it only switches the expensive settings off through cargo's `CARGO_PROFILE_RELEASE_*` environment overrides. The first run in a given mode rebuilds every dependency, because cargo fingerprints the profile settings; the second is the cached path. A full `release` build afterwards recompiles everything back to fat LTO.
+
 ## Linux Install (from source)
 
 The raw binary (`src-tauri/target/release/handy`) cannot run standalone — it needs Tauri resource files (tray icons, sounds, VAD model) to be co-located at the expected path.
